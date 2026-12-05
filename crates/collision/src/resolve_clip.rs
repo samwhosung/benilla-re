@@ -503,7 +503,9 @@ pub fn per_face_toi(
             continue;
         }
 
-        if !(f(t) > f(*best)) && !f(t).is_nan() {
+        // `0x6327e2`: `test ah,0x41; jp` stores at or below `*best`; above or unordered, a NaN
+        // `*best` included, it skips.
+        if f(t) <= f(*best) {
             *best = t;
             *rec_idx = i as u32;
             committed = true;
@@ -771,6 +773,8 @@ pub fn earliest_contact(
         h = (f(h) * f(THREE_Q)) as f32;
     }
 
+    // Only the prism takes the 1/36 floor (`0x632cba`); the bevels, the start of `best` and each
+    // face's cap take the length asked for (`0x632bc9`, `0x632d60`, `0x632e10`).
     let d = if !(f(dist) > f(THIRTY_SIXTH)) {
         THIRTY_SIXTH
     } else {
@@ -786,9 +790,9 @@ pub fn earliest_contact(
     }
 
     *rec_idx = hits.len() as u32;
-    let mut best = d;
+    let mut best = dist;
     candidate_collect(
-        hits, dir, &disp, d, &planes, &verts, face_table, manifold, count, &mut best, rec_idx,
+        hits, dir, &disp, dist, &planes, &verts, face_table, manifold, count, &mut best, rec_idx,
     );
 
     for a in 0..5usize {
@@ -804,7 +808,7 @@ pub fn earliest_contact(
             continue;
         }
 
-        let mut t = d;
+        let mut t = dist;
         if !per_face_toi(hits, dir, &clip[..4], &planes[..], a, &mut t, rec_idx) {
             continue;
         }

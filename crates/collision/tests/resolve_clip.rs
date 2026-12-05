@@ -610,7 +610,11 @@ fn per_face_toi_difftest() {
             emu.write_u32(prism_va + (i as u64) * 0x10 + 0xc, pl.d.to_bits());
         }
         let self_idx = 5 + (next(&mut s) % 4) as usize;
-        let best0 = fz(&mut s).abs() + 0.5;
+        let mut best0 = fz(&mut s).abs() + 0.5;
+        // A NaN cap, which takes no facet.
+        if case % 10 == 7 {
+            best0 = f32::from_bits(0x7fc0_0000);
+        }
         emu.write_u32(best_va, best0.to_bits());
         emu.write_u32(idx_va, 0xffff_ffff);
         let eax = emu.call(
@@ -638,9 +642,7 @@ fn per_face_toi_difftest() {
             bb.to_bits(),
             best.to_bits()
         );
-        if ours {
-            assert_eq!(emu.read_u32(idx_va), ridx, "case {case}: pftoi idx");
-        }
+        assert_eq!(emu.read_u32(idx_va), ridx, "case {case}: pftoi idx");
         checked += 1;
     }
     eprintln!("per_face_toi: {checked} rounds bit-exact vs WoW.exe");
@@ -1395,9 +1397,26 @@ fn earliest_contact_difftest() {
     emu.write_u32(this_va + 0x30, aux_va as u32);
     emu.write_u32(block_va + 8, recs_va as u32);
     emu.write_u32(desc_va + 8, 0x10);
+    // Lengths at each threshold `0x632ba0` reads: 2^-20 and a step below it (the early return),
+    // 1/720 and a step either side (a zero distance), 1/36 and a step either side (the prism's
+    // floor), a negative length, +∞ and NaN.
+    const LENS: [u32; 11] = [
+        0x3580_0000,
+        0x357f_ffff,
+        0x3ab6_0b60,
+        0x3ab6_0b61,
+        0x3ab6_0b62,
+        0x3ce3_8e38,
+        0x3ce3_8e39,
+        0x3ce3_8e3a,
+        0xbc23_d70a,
+        0x7f80_0000,
+        0x7fc0_0000,
+    ];
     let mut s = 0xea51_e001u32;
     let mut checked = 0u32;
-    for case in 0..150u32 {
+    let mut under_floor = 0u32;
+    for case in 0..200u32 + LENS.len() as u32 {
         let pos = [fz(&mut s), fz(&mut s), fz(&mut s)];
         let radius = fz(&mut s).abs() + 0.3;
         let height = fz(&mut s).abs() + 0.6;
@@ -1407,11 +1426,20 @@ fn earliest_contact_difftest() {
             let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.01);
             [v[0] / l, v[1] / l, v[2] / l]
         };
-        let dist = if case % 9 == 0 {
+        let dist = if let Some(&b) = LENS.get((case as usize).wrapping_sub(200)) {
+            f32::from_bits(b)
+        } else if case % 9 == 0 {
             1e-8
+        } else if case % 3 == 0 {
+            // Under the prism's floor: 2^-20 to 1/36, spread evenly in the exponent.
+            let u = (next(&mut s) >> 8) as f32 / (1 << 24) as f32;
+            f32::from_bits(0x3580_0000) * 29_127.11f32.powf(u)
         } else {
             fz(&mut s).abs() + 0.05
         };
+        if dist.abs() >= f32::from_bits(0x3580_0000) && dist < f32::from_bits(0x3ce3_8e39) {
+            under_floor += 1;
+        }
 
         {
             let pl = emu.alloc(0xa0);
@@ -1561,5 +1589,7 @@ fn earliest_contact_difftest() {
         }
         checked += 1;
     }
-    eprintln!("earliest_contact: {checked} rounds bit-exact vs WoW.exe");
+    eprintln!(
+        "earliest_contact: {checked} rounds bit-exact vs WoW.exe, {under_floor} under the 1/36 floor"
+    );
 }
