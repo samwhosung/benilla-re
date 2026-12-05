@@ -197,7 +197,7 @@ through `0x7c5880`, which tilts it by the anchor pitch while 0x200000 is still s
 so a jump from swimming launches along the pitched swim direction. In `0x7c61c0`, `0x7c61c8` tests
 for no spline, `0x7c61cd` `test al,4` and `0x7c61d1` `test ah,2` read the spline's `+0x18`, and
 `0x7c61d6` is `test [ecx+0x40],0x203800`. A plain `ret`: `this` is the only input. The test
-runs `0x7c61f0` inside `0x635f80` with `0x7c5cd0` stubbed.
+runs `0x7c61f0` whole inside `0x635f80`, `0x7c5cd0` included.
 
 ## Jump
 
@@ -235,8 +235,8 @@ Proof: one
 Test: `collision::fall_integrator_difftest`
 
 `0x7c6296` `test ah,0x20; je 0x7c62b3`; `0x7c629b` `and eax,0xffff9fff`, stored before `0x7c62a5`
-`call 0x7c5cd0` and `0x7c62ae` `call 0x7c5c20`. The test runs `0x7c6290` inside `0x635600` with both
-callees stubbed: the flags and the call of `0x7c5c20`. `0x7c5c20` skips its update while 0x2000 is
+`call 0x7c5cd0` and `0x7c62ae` `call 0x7c5c20`. The test runs a slice: `0x7c6290` inside
+`0x635600` with both callees stubbed, comparing the flags and the call of `0x7c5c20`. `0x7c5c20` skips its update while 0x2000 is
 set and its argument is 0 (`0x7c5c26` to `0x7c5c30`), as `0x7c5a20` does, so clearing first is what
 lets both run. Census: of the 42 `and` instructions in the file with a mask of 0x80000000 or more,
 only `0x7c629b` clears bit 0x4000.

@@ -3,12 +3,15 @@
 //! and with the callees whose effects lie outside the mover stubbed and their calls recorded:
 //! `IsUnitPlayerDriven` (`0x5fa550`), `CMovement::SkipTime` (`0x615ae0`),
 //! `CMovement::SetTransportFromSupport` (`0x6173b0`), `CMovement::ReportOpcode2ca` (`0x61a800`),
-//! `CMovement::ApplyLatchedDirections` (`0x61ab20`), `CMovement::UpdateAnchors` (`0x7c5cd0`) and
-//! `CMovement::UpdateCurrentSpeed` (`0x7c5c20`), and for `0x635f80` also `SplatVector3`
-//! (`0x4078e0`). `CMovement::RestartFallAtRest` (`0x633220`), `CMovement::StopFalling`
-//! (`0x7c6290`), `CMovement::StartFalling2` (`0x7c61f0`) and `CMovement::GetFallDrop` (`0x7c6140`)
-//! run in the exe; a call of `0x7c5c20` is the record of a `StopFalling` that ended the fall. The
-//! sweeps run in the exe, and the reimplementation is given their results.
+//! `CMovement::ApplyLatchedDirections` (`0x61ab20`) and `CMovement::UpdateCurrentSpeed`
+//! (`0x7c5c20`), for `0x635600` also `CMovement::UpdateAnchors` (`0x7c5cd0`), and for `0x635f80`
+//! also `SplatVector3` (`0x4078e0`). `CMovement::RestartFallAtRest` (`0x633220`),
+//! `CMovement::StopFalling` (`0x7c6290`), and for `0x635f80` `CMovement::StartFalling2`
+//! (`0x7c61f0`), `CMovement::GetFallDrop` (`0x7c6140`) and `0x7c5cd0` run in the exe; a call of
+//! `0x7c5c20` is the record of a `StopFalling` that ended the fall. The sweeps run in the exe, and
+//! the reimplementation is given their results. `0x7c5cd0` reaches `fsincos` (`0x7c58a1`,
+//! `0x7c58eb`) on facings and pitches within ±3.2; the direction it rebuilds is read from the exe
+//! and handed to the reimplementation, so no compared value rests on the host's sine.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -521,6 +524,11 @@ fn fall_integrator_difftest() {
                 ("floor", 1, i, d, h, r)
             }
         };
+        // Flag 0x4000, which a `StopFalling` clears.
+        let mut init = init;
+        if case % 5 == 4 {
+            init.flags |= 0x4000;
+        }
         // `dt_ms` is an integer, so the `__ftol` on `dt_ms · 0.001 · 1000` is always in range:
         // NaN and out-of-range inputs reach only the drop-time conversion (`resolve_fall_land`).
         let dt_ms = 5 + (next(&mut s) % 200) as i32;
@@ -698,6 +706,7 @@ fn run_fall_land(
     emu: &mut Emu,
     v: &Vas,
     st: &IntegState,
+    facing_pitch: [f32; 2],
     drop_h: f32,
     hits: &[HitRecord],
     rows: &[[f32; 2]],
@@ -706,7 +715,20 @@ fn run_fall_land(
     let n = normalize([st.f68, st.f6c, 0.0]);
     let dir = [n[0], n[1]];
     let saved = [st.pos[0], st.pos[1]];
+
+    // The direction `CMovementData::CalcDirection` rebuilds, from the exe: `0x7c5cd0(0)` on the
+    // second mover with 0x2000 clear.
+    let mut walker = *st;
+    walker.flags &= !0x2000;
+    plant_this(emu, v.sweep, &walker, 0.9);
+    emu.write_u32(v.sweep + 0x1c, facing_pitch[0].to_bits());
+    emu.write_u32(v.sweep + 0x20, facing_pitch[1].to_bits());
+    emu.call(0x7c5cd0, v.sweep as u32, 0, &[0]);
+    let rebuilt = [emu.read_f32(v.sweep + 0x68), emu.read_f32(v.sweep + 0x6c)];
+
     plant_this(emu, v.master, st, 0.9);
+    emu.write_u32(v.master + 0x1c, facing_pitch[0].to_bits());
+    emu.write_u32(v.master + 0x20, facing_pitch[1].to_bits());
     // The sweeps run on the second mover, which holds the flags the started fall gives the first.
     let mut sw = *st;
     sw.flags = (st.flags & 0xfbdf_ffff) | 0x2000;
@@ -728,9 +750,15 @@ fn run_fall_land(
 
     let mut rst = *st;
     let n_hits = hits.len() as u32;
-    let reax = resolve_fall_land(&mut rst, &dir, &saved, drop_h, true, |pos, d, rem| {
-        do_sweep(emu, v, pos, d, rem, n_hits, hits, rows)
-    });
+    let reax = resolve_fall_land(
+        &mut rst,
+        &dir,
+        &saved,
+        drop_h,
+        rebuilt,
+        true,
+        |pos, d, rem| do_sweep(emu, v, pos, d, rem, n_hits, hits, rows),
+    );
 
     assert_eq!(oeax, reax, "{ctx}: eax (bin={oeax} ours={reax})");
     diff_state(&o_out, &rst, ctx);
@@ -751,7 +779,6 @@ fn resolve_fall_land_difftest() {
         emu.stub(0x61a800, 0, 1);
         emu.stub(0x6173b0, 0, 2);
         emu.stub(0x61ab20, 0, 0);
-        emu.stub(0x7c5cd0, 0, 1);
         emu.stub(0x7c5c20, 0, 1);
         emu.stub(0x4078e0, 0, 1);
     }
@@ -777,13 +804,15 @@ fn resolve_fall_land_difftest() {
     const DROPS: [f32; 6] = [f32::NAN, f32::INFINITY, 1.0e16, 1.0e30, 1.0e38, f32::MAX];
     for case in 0..200u32 + DROPS.len() as u32 {
         // Walking, grounded and swimming (both cleared by the start), feather fall, and falling.
+        // With move bits, which the rebuilt direction follows.
         let flags = match case % 7 {
             0 => 0,
             1 => 0x0420_0000,
             2 => 0x2000_2000,
             3 => 0x2000_0000,
             _ => 0x2000,
-        };
+        } | (next(&mut s) & 0xf);
+        let facing_pitch = [fz(&mut s) * 0.8, fz(&mut s) * 0.3];
         let mut st = IntegState {
             flags,
             f58: (next(&mut s) % 400) as i32,
@@ -813,7 +842,8 @@ fn resolve_fall_land_difftest() {
         let rows = vec![[fz(&mut s) + 5.0, fz(&mut s) - 5.0], [0.0, 0.0]];
 
         let ctx = format!("fall_land case {case}");
-        let (reax, stop) = run_fall_land(&mut emu, &v, &st, drop_h, &hits, &rows, &ctx);
+        let (reax, stop) =
+            run_fall_land(&mut emu, &v, &st, facing_pitch, drop_h, &hits, &rows, &ctx);
         if reax == 1 {
             accept += 1;
         } else {
@@ -852,7 +882,8 @@ fn resolve_fall_land_difftest() {
         }];
         let rows = vec![[1.0, 2.0], [0.0, 0.0]];
         let ctx = format!("fall_land lost case {case}");
-        run_fall_land(&mut emu, &v, &st, drop_h, &hits, &rows, &ctx);
+        let facing_pitch = [fz(&mut s) * 0.8, 0.0];
+        run_fall_land(&mut emu, &v, &st, facing_pitch, drop_h, &hits, &rows, &ctx);
         lost += u32::from(emu.calls().iter().any(|c| c.addr == 0x615ae0));
         checked += 1;
     }

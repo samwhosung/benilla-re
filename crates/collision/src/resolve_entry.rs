@@ -69,6 +69,10 @@ pub struct EntrySeam {
     pub set_active_speed: u32,
     pub support_update: bool,
     pub commit: bool,
+    /// A fall substep's `CMovement::StopFalling` (`0x7c6290`) ended the fall (`IntegSeam`). The exe
+    /// runs its `UpdateAnchors(0)` and `UpdateCurrentSpeed(0)` inside `0x635600`, before
+    /// `0x61a800`, `0x6173b0` and `0x61ab20`.
+    pub stop_falling: bool,
 }
 
 /// `CMovement::ResolveDisplacement` (`0x634040`, `systems/collision/resolve.md#substep-loop`):
@@ -185,7 +189,7 @@ where
         } else if falling {
             let f_dir = [unit[0], unit[1], 0.0];
             let mut integseam = IntegSeam::default();
-            fall_mode_resolve(
+            let advanced = fall_mode_resolve(
                 &mut st.integ,
                 &mut st.support_pt,
                 gz,
@@ -200,7 +204,9 @@ where
                 b.obj_pred,
                 &mut integseam,
                 &mut fall_sweep,
-            )
+            );
+            seam.stop_falling |= integseam.stop_falling;
+            advanced
         } else {
             resolve_walk_mode(
                 &mut st.integ.pos,

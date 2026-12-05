@@ -559,7 +559,8 @@ fn run_rust(fx: &Case, trace_hit: bool, ftab: &[u8; 0x20]) -> (Outs, EntrySeam) 
             radius,
             ..Default::default()
         };
-        resolve_fall_land(&mut fst, d, saved, drop, fx.obj_pred, &substep)
+        // `0x7c61f0` is stubbed here, so nothing rebuilds the direction: it stays the state's zero.
+        resolve_fall_land(&mut fst, d, saved, drop, [0.0, 0.0], fx.obj_pred, &substep)
     };
     let fall_sweep = |p: &[f32; 3], d: &[f32; 3], l: f32| -> SubstepSweep { substep(p, d, l) };
     let transport_sweep =
@@ -646,9 +647,10 @@ fn diff_seam(calls: &[StubCall], seam: &EntrySeam, ctx: &str, transport: bool) {
         "{ctx}: broadcast(0x61a820) sequence+args"
     );
 
+    // A `StopFalling` (`0x7c6290`), which runs in the exe, calls `0x7c5c20` once.
     assert_eq!(
         of(UPDATE_CURRENT_SPEED) as u32,
-        seam.set_active_speed,
+        seam.set_active_speed + u32::from(seam.stop_falling),
         "{ctx}: set-active-speed(0x7c5c20) count"
     );
 
