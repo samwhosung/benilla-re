@@ -762,7 +762,7 @@ fn candidate_collect_difftest() {
                 best_va as u32,
             ],
         );
-        let mut manifold = [Plane::default(); 5];
+        let mut manifold = [Plane::default(); 7];
         let mut count = 0u32;
         let mut best = best0;
         let mut rec_idx = 0xfeed_faceu32;
@@ -1387,7 +1387,7 @@ fn earliest_contact_difftest() {
     let recs_va = emu.alloc(0x200);
     let dir_va = emu.alloc(0x10);
     let contact_va = emu.alloc(0x20);
-    let mani_va = emu.alloc(0x60);
+    let mani_va = emu.alloc(0x90);
     let cnt_va = emu.alloc(8);
     let outt_va = emu.alloc(8);
     let ftabsrc_va = emu.alloc(0x80);
@@ -1594,7 +1594,7 @@ fn earliest_contact_difftest() {
             unit_flag1: true,
             unit_flag2: false,
         };
-        let mut manifold = [Plane::default(); 5];
+        let mut manifold = [Plane::default(); 7];
         let mut count = 0u32;
         let mut out_t = f32::from_bits(0x7fc0_0001);
         let mut rec_idx = 0xfeed_faceu32;
@@ -1648,4 +1648,242 @@ fn earliest_contact_difftest() {
     eprintln!(
         "earliest_contact: {checked} rounds bit-exact vs WoW.exe, {under_floor} under the 1/36 floor"
     );
+}
+
+/// `0x632ba0` with every leading face reaching one facet at once. A facet that cuts the volume
+/// gives each face it crosses the distance 0 (`0x632830`), so every such face joins the list.
+/// Moving down and toward a corner, two sides and the four bevels lead and cross a facet tilted up
+/// toward that corner: six tied planes, the most a finite sweep vector leads with. A length of +∞
+/// makes all nine faces lead, and the client stores nine planes; the port keeps the first seven.
+/// The list starts empty whatever count comes in (`0x632bbc`), also when no face stores a plane.
+#[test]
+fn earliest_contact_ties_difftest() {
+    use benilla_re_collision::resolve_clip::{
+        earliest_contact, HitRecord, TraceWorld, MANIFOLD_PLANES,
+    };
+    use benilla_re_collision::resolve_state::MaskSelectInput;
+    use benilla_re_collision::resolve_toolkit::Aabb;
+    let Some(wow) = Wow::load() else { return };
+    let mut emu = Emu::new(&wow);
+    emu.stub(0x5fa550, 1, 0);
+    emu.stub(0x6721b0, 1, 2);
+    let this_va = emu.alloc(0x200);
+    let unit_va = emu.alloc(0x1000);
+    let desc_va = emu.alloc(0x20);
+    let ptr2_va = emu.alloc(0x20);
+    let aux_va = emu.alloc(0x10);
+    let block_va = emu.alloc(0x10);
+    let recs_va = emu.alloc(0x40);
+    let dir_va = emu.alloc(0x10);
+    let contact_va = emu.alloc(0x20);
+    // Sixteen planes, so a store past the caller's seven lands here and is seen.
+    let mani_va = emu.alloc(0x100);
+    let cnt_va = emu.alloc(8);
+    let outt_va = emu.alloc(8);
+    let ftabsrc_va = emu.alloc(0x80);
+    emu.write_u32(this_va + 0x15c, unit_va as u32);
+    emu.write_u32(unit_va + 8, desc_va as u32);
+    emu.write_u32(unit_va + 0xe68, ptr2_va as u32);
+    emu.write_u32(this_va + 0x30, aux_va as u32);
+    emu.write_u32(block_va + 8, recs_va as u32);
+    emu.write_u32(desc_va + 8, 0x10);
+    const CANARY: u32 = 0xabab_abab;
+
+    // Runs both on one configuration, checks the verdict, the facet index, the distance and the
+    // planes the port holds, and that the client stores nothing past the planes it counts; gives
+    // back the client's count, the port's count and the distance.
+    let mut run = |case: u32,
+                   pos: [f32; 3],
+                   radius: f32,
+                   height: f32,
+                   dir: [f32; 3],
+                   len: f32,
+                   count_in: u32,
+                   hits: &[HitRecord]|
+     -> (u32, u32, f32) {
+        {
+            let pl = emu.alloc(0xa0);
+            let vv = emu.alloc(0x80);
+            let pp = emu.alloc(0x10);
+            wv3(&mut emu, pp, &pos);
+            emu.call(
+                0x631be0,
+                this_va as u32,
+                0,
+                &[
+                    pp as u32,
+                    height.to_bits(),
+                    pl as u32,
+                    vv as u32,
+                    ftabsrc_va as u32,
+                ],
+            );
+        }
+        let mut ftab = [0u8; 0x20];
+        for (i, b) in ftab.iter_mut().enumerate() {
+            *b = (emu.read_u32(ftabsrc_va + (i as u64 & !3)) >> ((i % 4) * 8)) as u8;
+        }
+        for (k, c) in pos.iter().enumerate() {
+            emu.write_u32(this_va + 0x10 + (k as u64) * 4, c.to_bits());
+        }
+        emu.write_u32(this_va + 0xb0, radius.to_bits());
+        emu.write_u32(this_va + 0xb4, height.to_bits());
+        emu.write_u32(this_va + 0x40, 0);
+        emu.write_u32(this_va + 0x38, 0);
+        emu.write_u32(this_va + 0x3c, 0);
+        emu.write_u32(this_va + 0x20, 0);
+        emu.write_u32(ptr2_va + 8, 0);
+        emu.write_u32(block_va + 4, hits.len() as u32);
+        for (i, h) in hits.iter().enumerate() {
+            let rv = recs_va + (i as u64) * 0x34;
+            wv3(&mut emu, rv, &h.normal);
+            emu.write_u32(rv + 0xc, h.d.to_bits());
+            for (r, v) in h.basis.iter().enumerate() {
+                wv3(&mut emu, rv + 0x10 + (r as u64) * 0xc, v);
+            }
+        }
+        let cache = Aabb {
+            min: [-0.1, -0.1, -0.1],
+            max: [0.1, 0.1, 0.1],
+        };
+        for k in 0..3usize {
+            emu.write_u32(0xc4e5a0 + (k as u64) * 4, cache.min[k].to_bits());
+            emu.write_u32(0xc4e5ac + (k as u64) * 4, cache.max[k].to_bits());
+        }
+        emu.write_u32(0xc4e530, 0);
+        emu.write_u32(0xc4e568, 0);
+        wv3(&mut emu, dir_va, &dir);
+        emu.write_u32(outt_va, 0x7fc0_0001);
+        emu.write_u32(contact_va, 0xfeed_face);
+        emu.write_u32(cnt_va, count_in);
+        for i in 0..0x40u64 {
+            emu.write_u32(mani_va + i * 4, CANARY);
+        }
+        let eax = emu.call(
+            0x632ba0,
+            this_va as u32,
+            0,
+            &[
+                block_va as u32,
+                dir_va as u32,
+                len.to_bits(),
+                contact_va as u32,
+                mani_va as u32,
+                cnt_va as u32,
+                outt_va as u32,
+                0,
+            ],
+        );
+        let mut world = TraceWorld {
+            cache_box: cache,
+            solid: vec![],
+            liquid: vec![],
+            trace_ok: true,
+        };
+        let inp = MaskSelectInput {
+            flags: 0,
+            pitch: 0.0,
+            pred: true,
+            unit_flag1: true,
+            unit_flag2: false,
+        };
+        let mut manifold = [Plane::default(); MANIFOLD_PLANES];
+        let mut count = count_in;
+        let mut out_t = f32::from_bits(0x7fc0_0001);
+        let mut rec_idx = 0xfeed_faceu32;
+        let ours = earliest_contact(
+            &pos,
+            radius,
+            height,
+            0,
+            false,
+            &dir,
+            len,
+            &inp,
+            hits,
+            &mut world,
+            &ftab,
+            &mut manifold,
+            &mut count,
+            &mut out_t,
+            &mut rec_idx,
+        );
+        assert_eq!(eax & 0xff != 0, ours, "case {case}: verdict");
+        assert_eq!(emu.read_u32(contact_va), rec_idx, "case {case}: rec_idx");
+        let bt = emu.read_f32(outt_va);
+        assert_eq!(bt.to_bits(), out_t.to_bits(), "case {case}: t");
+        let bc = emu.read_u32(cnt_va);
+        for (i, pl) in manifold.iter().enumerate().take(count as usize) {
+            let va = mani_va + (i as u64) * 0x10;
+            let b = [rv3(&emu, va), [emu.read_f32(va + 0xc); 3]];
+            let o = [pl.n, [pl.d; 3]];
+            assert_eq!(
+                b.map(|v| v.map(f32::to_bits)),
+                o.map(|v| v.map(f32::to_bits)),
+                "case {case}: manifold[{i}]"
+            );
+        }
+        for i in bc as u64 * 4..0x40 {
+            assert_eq!(
+                emu.read_u32(mani_va + i * 4),
+                CANARY,
+                "case {case}: dword {i} past the list"
+            );
+        }
+        (bc, count, out_t)
+    };
+
+    let norm = |v: [f32; 3]| {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        [v[0] / l, v[1] / l, v[2] / l]
+    };
+    let mut case = 0u32;
+    for &(radius, height) in &[(0.5f32, 2.0f32), (0.3, 1.0), (1.2, 3.6)] {
+        for &(sx, sy) in &[(1.0f32, 1.0f32), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+            for &lean in &[0.05f32, 0.2, 0.45] {
+                let pos = [1.5 * sx, -0.75 * sy, 12.25];
+                let dir = norm([sx * lean, sy * lean, -1.0]);
+                // The facet z = pos.z + c + k·(sx·x + sy·y) about pos: the apex lies below it and
+                // the waist corner away from (sx, sy) above it, so it cuts all four bevels; at the
+                // corner toward (sx, sy) it stands at 3.8r, above the waist (1.85r), so it cuts
+                // both leading sides.
+                let (c, k) = (0.6 * radius, 1.6f32);
+                let at =
+                    |u: f32, v: f32| [pos[0] + u, pos[1] + v, pos[2] + c + k * (sx * u + sy * v)];
+                let normal = norm([-k * sx, -k * sy, 1.0]);
+                let p0 = at(0.0, 0.0);
+                let facet = HitRecord {
+                    normal,
+                    d: -(normal[0] * p0[0] + normal[1] * p0[1] + normal[2] * p0[2]),
+                    basis: [at(-40.0, -40.0), at(40.0, -40.0), at(0.0, 60.0)],
+                };
+                for &(len, count_in) in &[(0.5f32, 0u32), (3.0, 0), (0.5, 3)] {
+                    case += 1;
+                    let (bc, count, t) =
+                        run(case, pos, radius, height, dir, len, count_in, &[facet]);
+                    assert_eq!((bc, count), (6, 6), "case {case}: six tied planes");
+                    assert_eq!(t.to_bits(), 0, "case {case}: the faces touch at 0");
+                }
+                case += 1;
+                let (bc, count, t) =
+                    run(case, pos, radius, height, dir, f32::INFINITY, 0, &[facet]);
+                assert_eq!(
+                    (bc, count),
+                    (9, 7),
+                    "case {case}: nine under +inf, seven kept"
+                );
+                assert_eq!(t.to_bits(), 0, "case {case}: the faces touch at 0");
+                // No facet, and a length under 2^-20: nothing is stored, the count still clears.
+                for &(len, hits) in &[
+                    (0.5f32, &[][..]),
+                    (f32::from_bits(0x357f_ffff), &[facet][..]),
+                ] {
+                    case += 1;
+                    let (bc, count, _) = run(case, pos, radius, height, dir, len, 5, hits);
+                    assert_eq!((bc, count), (0, 0), "case {case}: an empty list");
+                }
+            }
+        }
+    }
+    eprintln!("earliest_contact ties: {case} rounds bit-exact vs WoW.exe");
 }

@@ -43,7 +43,7 @@ Proof: none
 Test: none
 
 `0x632c5a test eax,0x200000`, `0x632c64 cmp ebx,0xc4e564` and `0x632c6f fmul [0x8012cc]` scale the
-height only for a swimmer sweeping the liquid list (`collision/contact#earliest-contact-sweep`). The
+height only for a swimmer sweeping the liquid list (`collision/sweep#earliest-contact-sweep`). The
 volume planes are `collision/contact#volume-planes` (plane 4 is the top cap at `p.z + H`). The query
 fills `0xc4e564` with mask `0x30000` and negates each normal and distance (`0x633e90`, `0x633eb3`).
 The resting height follows from these planes and from no force acting on a swimmer; the resting

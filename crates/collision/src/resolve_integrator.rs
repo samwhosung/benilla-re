@@ -15,7 +15,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::gravity_fall::{fall_drop, Cm};
-use crate::resolve_clip::HitRecord;
+use crate::resolve_clip::{HitRecord, MANIFOLD_PLANES};
 use crate::resolve_fallstep::fall_step;
 use crate::resolve_state::{ground_land_snap, LandSnapState};
 use crate::resolve_substep::{walk_slide_substep, SweepOut};
@@ -89,7 +89,7 @@ pub struct IntegSeam {
 #[derive(Clone, Copy)]
 pub struct SubstepSweep {
     pub sweep: SweepOut,
-    pub manifold: [Plane; 7],
+    pub manifold: [Plane; MANIFOLD_PLANES],
     pub hit: HitRecord,
     pub row: [f32; 2],
 }

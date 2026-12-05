@@ -475,7 +475,7 @@ fn run_rust(fx: &Case, trace_hit: bool, ftab: &[u8; 0x20]) -> (Outs, EntrySeam) 
                     dir: &[f32; 3],
                     len: f32,
                     liquid_list: bool|
-     -> (bool, f32, u32, [Plane; 5], u32) {
+     -> (bool, f32, u32, [Plane; 7], u32) {
         let mut world = TraceWorld {
             cache_box: Aabb {
                 min: [-1.0e6; 3],
@@ -485,7 +485,7 @@ fn run_rust(fx: &Case, trace_hit: bool, ftab: &[u8; 0x20]) -> (Outs, EntrySeam) 
             liquid: vec![],
             trace_ok: trace_hit,
         };
-        let mut manifold = [Plane::default(); 5];
+        let mut manifold = [Plane::default(); 7];
         let mut count = 0u32;
         let mut out_t = f32::from_bits(0x7fc0_0001);
         let mut rec_idx = hit_count;
@@ -509,14 +509,8 @@ fn run_rust(fx: &Case, trace_hit: bool, ftab: &[u8; 0x20]) -> (Outs, EntrySeam) 
         (contact, out_t, rec_idx, manifold, count)
     };
 
-    let m7 = |m5: &[Plane; 5]| -> [Plane; 7] {
-        let mut m = [Plane::default(); 7];
-        m[..5].copy_from_slice(m5);
-        m
-    };
-
     let substep = |pos: &[f32; 3], dir: &[f32; 3], len: f32| -> SubstepSweep {
-        let (contact, t, idx, m5, count) = do_sweep(pos, dir, len, false);
+        let (contact, t, idx, manifold, count) = do_sweep(pos, dir, len, false);
         let hit = if (idx as usize) < hits.len() {
             hits[idx as usize]
         } else {
@@ -535,20 +529,20 @@ fn run_rust(fx: &Case, trace_hit: bool, ftab: &[u8; 0x20]) -> (Outs, EntrySeam) 
                 count,
                 hit_count,
             },
-            manifold: m7(&m5),
+            manifold,
             hit,
             row,
         }
     };
 
     let walk_sweep = |dir: &[f32; 3], len: f32, pos: &[f32; 3]| -> SweepRes {
-        let (contact, t, idx, m5, count) = do_sweep(pos, dir, len, false);
+        let (contact, t, idx, manifold, count) = do_sweep(pos, dir, len, false);
         SweepRes {
             contact,
             idx,
             t,
             count,
-            manifold: m7(&m5),
+            manifold,
         }
     };
 
