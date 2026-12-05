@@ -26,9 +26,9 @@ pub const MANIFOLD_PLANES: usize = 7;
 /// at `t` resets the list, joins it within 1/720 of `best`, and moves to the front when nearer.
 ///
 /// A finite sweep vector leads with at most six faces, so the list holds at most six. Under a
-/// length of +∞ all nine lead, and the client stores an eighth and a ninth plane past its caller's
-/// seven, into the caller's locals. Deviation: the port holds the client's seven; a face that
-/// finds them full is not stored, the count stays at seven, and it does not move to the front.
+/// length of +∞ all nine can lead, and the exe stores an eighth and a ninth plane past its caller's
+/// seven, into the caller's frame, which this does not model: it holds the seven, and a face that
+/// finds them full is not stored, leaves the count at seven and does not move to the front.
 fn band_insert(
     manifold: &mut [Plane; MANIFOLD_PLANES],
     count: &mut u32,

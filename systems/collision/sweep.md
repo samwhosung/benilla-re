@@ -78,11 +78,11 @@ readers.
 ## Contact list bound
 
 Every caller holds the contact list as seven planes, and neither `0x632280` nor `0x632ba0` bounds
-its count: each leading face stores at most one plane. With s finite, at most six
-faces lead, two sides and the four bevels, and only when s.z < 0; with s.z > 0 at most five. The list then holds at most six, and its seventh plane is never written.
-A face whose normal is 0 where s is infinite or NaN also leads, 0·∞ being NaN. With len = +∞ and
-a finite dir that is every face, and a facet cutting the volume gives nine planes. The eighth and
-ninth land past the list, in the caller's frame:
+its count; a leading face stores at most one plane. With s finite, at most six faces lead: two sides
+and four bevels when s.z < 0, four when s.z = 0, five when s.z > 0, so the seventh plane is never
+written. A NaN in s, or ∞ meeting 0 or ∞ in s·n, makes a face lead: with len = +∞ every face, and a
+facet all reach within the band, as the test's, gives nine planes. An infinite dir with a finite len
+also stores; a NaN dir or len stores nothing. Planes eight and nine land in the caller's frame:
 
 | caller | list | the eighth and ninth planes land on |
 |---|---|---|
@@ -90,24 +90,26 @@ ninth land past the list, in the caller's frame:
 | `0x6343b0` | ebp−0xc4, `0x634583` | the box `0x6373b0` writes and the start of its copy, both read before the sweep |
 | `0x634640` | ebp−0xc0, `0x634690` | ebp−0x50 to ebp−0x34, temporaries each written before it is read |
 | `0x6351a0` | ebp−0x8c, `0x6351de` | its dir at ebp−0x1c, which the sweep reads, then ebp−0x10 to the facet index at ebp−0x4, and the saved ebp |
-| `0x636100` | ebp−0xc8, `0x636124` | ebp−0x58 to ebp−0x44, which hold the fifth sweep's dir, and the saved start's x and y at ebp−0x40 |
+| `0x636100` | ebp−0xc8, `0x636124` | ebp−0x58 to ebp−0x50, operands `0x635c00` is given after they are written, the fifth sweep's dir at ebp−0x4c, the saved start's x and y at ebp−0x40 |
 | `0x6367b0` | ebp−0x15c, `0x6367ef` | the out slots of `0x635c00` and `0x635d80`, each written by its call |
 
-Addresses: `0x632280`, `0x632ba0`, `0x6376a0`, `0x6323a6`, `0x63243b`, `0x632bbc`, `0x632e8f`, `0x632e34`, `0x632f28`, `0x6322ff`, `0x632ddd`, `0x632a30`, `0x6343b0`, `0x634640`, `0x6351a0`, `0x636100`, `0x6367b0`, `0x6365c0`
+Addresses: `0x632280`, `0x632ba0`, `0x6376a0`, `0x6323a6`, `0x63243b`, `0x632bbc`, `0x632e8f`, `0x632e34`, `0x632f28`, `0x6322ff`, `0x632ddd`, `0x6329e0`, `0x632a30`, `0x6343b0`, `0x634640`, `0x6351a0`, `0x636100`, `0x6367b0`, `0x6365c0`
 Confidence: verified
 Proof: one
 Test: `collision::earliest_contact_ties_difftest`
 
 The appends `0x6323a6` and `0x632e8f` store at out + 16·count and increment it with no compare;
 `0x63243b cmp ebx,0x4` and `0x632f28 cmp edi,0x5` bound the faces, not the count, which
-`0x632bbc` clears. The lead tests `0x6322ff` and `0x632ddd` take s·n > 0 or NaN. Each product of
-two floats is exact at 53 bits and the one rounded sum keeps its sign, so a test is the sign of
-the exact s·n: sides 0 and 1 need −s.x > 0 and s.x > 0, bevels 5 and 6 together need
-−b·s.z > a·|s.x|, the top s.z > 0. Every normal has a zero component. Each caller fills its list with `0x6376a0` seven times from the
-address in the table and passes it at every call: sixteen to `0x632ba0` and two to `0x632280`,
-by an e8/e9 scan at every offset of .text, with no stored address (control: `0x632700`'s two
-callers). `0x632e34` reloads the dir pointer for each box face; `0x6365c0` writes the saved start
-back to +0x10.
+`0x632bbc` clears. The lead tests `0x6322ff` and `0x632ddd` take s·n > 0 or NaN. Products of two
+floats are exact at 53 bits and one rounded sum keeps its sign: sides 0 and 1 need −s.x > 0 and
+s.x > 0, bevels 5 and 6 together −b·s.z > a·|s.x|, the top s.z > 0; at s.z = 0 each bevel pair
+is exclusive. Every normal has a zero component. A finite len keeps best finite, so an infinite
+dir stores (two planes in the emulator); a NaN dir makes every distance NaN (`0x6329e0`), and a
+NaN len leaves best NaN, failing every band test. Each caller fills its list with `0x6376a0`
+seven times from the address in the table and passes it at every call: sixteen to `0x632ba0`
+and two to `0x632280`, by an e8/e9 scan at every offset of .text, no stored address (control:
+`0x632700`'s two callers). `0x632e34` reloads the dir pointer per box face; `0x6365c0` writes
+the saved start back to +0x10.
 
 ## Hover drop
 
