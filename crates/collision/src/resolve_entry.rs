@@ -184,7 +184,7 @@ where
             )
         } else if falling {
             let f_dir = [unit[0], unit[1], 0.0];
-            let integseam = IntegSeam::default();
+            let mut integseam = IntegSeam::default();
             fall_mode_resolve(
                 &mut st.integ,
                 &mut st.support_pt,
@@ -198,7 +198,7 @@ where
                 &f_dir,
                 b.fall_dist,
                 b.obj_pred,
-                &integseam,
+                &mut integseam,
                 &mut fall_sweep,
             )
         } else {

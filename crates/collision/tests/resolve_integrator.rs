@@ -3,11 +3,12 @@
 //! and with the callees whose effects lie outside the mover stubbed and their calls recorded:
 //! `IsUnitPlayerDriven` (`0x5fa550`), `CMovement::SkipTime` (`0x615ae0`),
 //! `CMovement::SetTransportFromSupport` (`0x6173b0`), `CMovement::ReportOpcode2ca` (`0x61a800`),
-//! `CMovement::ApplyLatchedDirections` (`0x61ab20`), `CMovement::RestartFallAtRest` (`0x633220`),
-//! `CMovement::UpdateAnchors` (`0x7c5cd0`) and `CMovement::StopFalling` (`0x7c6290`), and for
-//! `0x635f80` also `SplatVector3` (`0x4078e0`), `CMovement::GetFallDrop` (`0x7c6140`) and
-//! `CMovement::StartFalling2` (`0x7c61f0`). The sweeps run in the exe, and the reimplementation is
-//! given their results.
+//! `CMovement::ApplyLatchedDirections` (`0x61ab20`), `CMovement::UpdateAnchors` (`0x7c5cd0`) and
+//! `CMovement::UpdateCurrentSpeed` (`0x7c5c20`), and for `0x635f80` also `SplatVector3`
+//! (`0x4078e0`). `CMovement::RestartFallAtRest` (`0x633220`), `CMovement::StopFalling`
+//! (`0x7c6290`), `CMovement::StartFalling2` (`0x7c61f0`) and `CMovement::GetFallDrop` (`0x7c6140`)
+//! run in the exe; a call of `0x7c5c20` is the record of a `StopFalling` that ended the fall. The
+//! sweeps run in the exe, and the reimplementation is given their results.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -290,6 +291,27 @@ fn diff_state(a: &IntegState, b: &IntegState, ctx: &str) {
         a.f84.to_bits(),
         b.f84.to_bits()
     );
+    assert_eq!(
+        a.f7c.to_bits(),
+        b.f7c.to_bits(),
+        "{ctx}: f7c binary={:#010x} ours={:#010x}",
+        a.f7c.to_bits(),
+        b.f7c.to_bits()
+    );
+    assert_eq!(
+        a.fa0.to_bits(),
+        b.fa0.to_bits(),
+        "{ctx}: fa0 binary={:#010x} ours={:#010x}",
+        a.fa0.to_bits(),
+        b.fa0.to_bits()
+    );
+}
+
+/// What one `0x635600` case reached.
+struct Reached {
+    eax: u32,
+    restart: bool,
+    stop: bool,
 }
 
 /// Runs `0x635600` and the reimplementation on one case and compares them, recorded calls included.
@@ -306,12 +328,13 @@ fn run_integrator(
     hits: &[HitRecord],
     rows: &[[f32; 2]],
     ctx: &str,
-) -> u32 {
+) -> Reached {
     let n_hits = hits.len() as u32;
 
     plant_this(emu, v.master, init, height);
     plant_this(emu, v.sweep, init, height);
     plant_world(emu, v, hits, rows);
+    emu.clear_calls();
     let oeax = emu.call(
         0x635600,
         v.master as u32,
@@ -326,10 +349,12 @@ fn run_integrator(
         ],
     );
     let o_out = read_outs(emu, v.master);
+    let o_stop = emu.calls().iter().any(|c| c.addr == 0x7c5c20);
 
     let mut st = *init;
-    let seam = IntegSeam {
+    let mut seam = IntegSeam {
         not_falling_ret: not_falling,
+        ..Default::default()
     };
     let reax = fall_integrator(
         &mut st,
@@ -338,13 +363,18 @@ fn run_integrator(
         delta,
         flag,
         true,
-        &seam,
+        &mut seam,
         |pos, dir, remaining| do_sweep(emu, v, pos, dir, remaining, n_hits, hits, rows),
     );
 
     assert_eq!(oeax, reax, "{ctx}: eax (binary={oeax} ours={reax})");
     diff_state(&o_out, &st, ctx);
-    reax
+    assert_eq!(o_stop, seam.stop_falling, "{ctx}: StopFalling(0x7c6290)");
+    Reached {
+        eax: reax,
+        restart: init.fa0 != 0.0 && o_out.fa0.to_bits() == 0,
+        stop: o_stop,
+    }
 }
 
 /// A floor under the fall.
@@ -446,12 +476,11 @@ fn fall_integrator_difftest() {
     emu.stub(0x6721b0, 1, 2);
 
     emu.stub(0x615ae0, 0, 1);
-    emu.stub(0x7c6290, 0, 0);
-    emu.stub(0x633220, 0, 0);
     emu.stub(0x61a800, 0, 1);
     emu.stub(0x6173b0, 0, 2);
     emu.stub(0x61ab20, 1, 0);
     emu.stub(0x7c5cd0, 0, 1);
+    emu.stub(0x7c5c20, 0, 1);
     let vmax_land = emu.read_f32(0x87d894);
     let vmax_swim = emu.read_f32(0x87d898);
     let v = setup(&mut emu, [-1.0e6, -1.0e6, -1.0e6], [1.0e6, 1.0e6, 1.0e6]);
@@ -472,6 +501,8 @@ fn fall_integrator_difftest() {
     let mut tally: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut checked = 0u32;
     let mut floor_eax_lt = 0u32;
+    let mut restarts = 0u32;
+    let mut stops = 0u32;
 
     for case in 0..400u32 {
         let mut height = 1.0f32;
@@ -494,7 +525,7 @@ fn fall_integrator_difftest() {
         // NaN and out-of-range inputs reach only the drop-time conversion (`resolve_fall_land`).
         let dt_ms = 5 + (next(&mut s) % 200) as i32;
         *tally.entry(label).or_insert(0) += 1;
-        let eax = run_integrator(
+        let r = run_integrator(
             &mut emu,
             &v,
             &init,
@@ -508,7 +539,9 @@ fn fall_integrator_difftest() {
             &rows,
             &format!("R{regime} case {case}"),
         );
-        if label == "floor" && eax < dt_ms as u32 {
+        restarts += u32::from(r.restart);
+        stops += u32::from(r.stop);
+        if label == "floor" && r.eax < dt_ms as u32 {
             floor_eax_lt += 1;
         }
         checked += 1;
@@ -574,6 +607,11 @@ fn fall_integrator_difftest() {
         eprintln!("    {k:<14} {n}");
     }
     eprintln!("  floor cases with eax<dt (partial-consume, the recursion driver): {floor_eax_lt}");
+    eprintln!("  RestartFallAtRest {restarts}, StopFalling {stops}");
+    assert!(
+        restarts > 0 && stops > 0,
+        "the head-strike restart or the fall's stop was not reached"
+    );
     assert!(
         floor_eax_lt > 0,
         "no floor case partially consumed — the 0x635f80 multi-chunk driver would not loop"
@@ -590,12 +628,11 @@ fn fall_integrator_freefly_damage_difftest() {
     emu.stub(0x5fa550, 1, 0);
     emu.stub(0x6721b0, 0, 2);
     emu.stub(0x615ae0, 0, 1);
-    emu.stub(0x7c6290, 0, 0);
-    emu.stub(0x633220, 0, 0);
     emu.stub(0x61a800, 0, 1);
     emu.stub(0x6173b0, 0, 2);
     emu.stub(0x61ab20, 1, 0);
     emu.stub(0x7c5cd0, 0, 1);
+    emu.stub(0x7c5c20, 0, 1);
     let vmax_land = emu.read_f32(0x87d894);
     let vmax_swim = emu.read_f32(0x87d898);
     let v = setup(&mut emu, [-0.05, -0.05, -0.05], [0.05, 0.05, 0.05]);
@@ -655,44 +692,100 @@ fn fall_integrator_freefly_damage_difftest() {
     eprintln!("fall_integrator_freefly: {checked} damage-leg cases bit-exact vs WoW.exe");
 }
 
-/// `0x635f80`.
+/// Runs `0x635f80` and the reimplementation on one case and compares them; returns the verdict and
+/// whether a `StopFalling` ended the simulated fall.
+fn run_fall_land(
+    emu: &mut Emu,
+    v: &Vas,
+    st: &IntegState,
+    drop_h: f32,
+    hits: &[HitRecord],
+    rows: &[[f32; 2]],
+    ctx: &str,
+) -> (u32, bool) {
+    let n = normalize([st.f68, st.f6c, 0.0]);
+    let dir = [n[0], n[1]];
+    let saved = [st.pos[0], st.pos[1]];
+    plant_this(emu, v.master, st, 0.9);
+    // The sweeps run on the second mover, which holds the flags the started fall gives the first.
+    let mut sw = *st;
+    sw.flags = (st.flags & 0xfbdf_ffff) | 0x2000;
+    plant_this(emu, v.sweep, &sw, 0.9);
+    plant_world(emu, v, hits, rows);
+    emu.write_u32(v.dirvec, dir[0].to_bits());
+    emu.write_u32(v.dirvec + 4, dir[1].to_bits());
+    emu.write_u32(v.saved, saved[0].to_bits());
+    emu.write_u32(v.saved + 4, saved[1].to_bits());
+    emu.clear_calls();
+    let oeax = emu.call(
+        0x635f80,
+        v.master as u32,
+        0,
+        &[v.dirvec as u32, v.saved as u32, drop_h.to_bits()],
+    );
+    let o_out = read_outs(emu, v.master);
+    let o_stop = emu.calls().iter().any(|c| c.addr == 0x7c5c20);
+
+    let mut rst = *st;
+    let n_hits = hits.len() as u32;
+    let reax = resolve_fall_land(&mut rst, &dir, &saved, drop_h, true, |pos, d, rem| {
+        do_sweep(emu, v, pos, d, rem, n_hits, hits, rows)
+    });
+
+    assert_eq!(oeax, reax, "{ctx}: eax (bin={oeax} ours={reax})");
+    diff_state(&o_out, &rst, ctx);
+    (reax, o_stop)
+}
+
+/// `0x635f80`: lookaheads that land, from a walk and from a fall, with and without feather fall, and
+/// lookaheads whose every sweep fails.
 #[test]
 fn resolve_fall_land_difftest() {
     let Some(wow) = Wow::load() else {
         return;
     };
+    fn stubs(emu: &mut Emu, query: u32) {
+        emu.stub(0x5fa550, 1, 0);
+        emu.stub(0x6721b0, query, 2);
+        emu.stub(0x615ae0, 0, 1);
+        emu.stub(0x61a800, 0, 1);
+        emu.stub(0x6173b0, 0, 2);
+        emu.stub(0x61ab20, 0, 0);
+        emu.stub(0x7c5cd0, 0, 1);
+        emu.stub(0x7c5c20, 0, 1);
+        emu.stub(0x4078e0, 0, 1);
+    }
     let mut emu = Emu::new(&wow);
-    emu.stub(0x5fa550, 1, 0);
-    emu.stub(0x6721b0, 1, 2);
-    emu.stub(0x615ae0, 0, 1);
-    emu.stub(0x7c6290, 0, 0);
-    emu.stub(0x633220, 0, 0);
-    emu.stub(0x61a800, 0, 1);
-    emu.stub(0x6173b0, 0, 2);
-    emu.stub(0x61ab20, 0, 0);
-    emu.stub(0x7c5cd0, 0, 1);
-    emu.stub(0x7c61f0, 0, 1);
-    emu.stub(0x7c6140, 0, 1);
-    emu.stub(0x4078e0, 0, 1);
+    stubs(&mut emu, 1);
     let vmax_land = emu.read_f32(0x87d894);
     let vmax_swim = emu.read_f32(0x87d898);
+    assert!(
+        vmax_land > 0.0 && vmax_swim > 0.0,
+        "the terminal speeds are unset"
+    );
     let v = setup(&mut emu, [-1.0e6, -1.0e6, -1.0e6], [1.0e6, 1.0e6, 1.0e6]);
-
-    let fpz = emu.alloc(0x20);
-    emu.write(fpz, &[0xd9u8, 0xee].repeat(8));
 
     let mut s = 0x635f_2026u32;
     let mut checked = 0u32;
     let mut accept = 0u32;
     let mut reject = 0u32;
-    let mut flag_exit = 0u32;
+    let mut stops = 0u32;
+    let mut dropped = 0u32;
 
     // Drop heights that make the time in milliseconds NaN, past `i32` and past `i64`, where
     // `__ftol` returns a low dword or 0.
     const DROPS: [f32; 6] = [f32::NAN, f32::INFINITY, 1.0e16, 1.0e30, 1.0e38, f32::MAX];
     for case in 0..200u32 + DROPS.len() as u32 {
+        // Walking, grounded and swimming (both cleared by the start), feather fall, and falling.
+        let flags = match case % 7 {
+            0 => 0,
+            1 => 0x0420_0000,
+            2 => 0x2000_2000,
+            3 => 0x2000_0000,
+            _ => 0x2000,
+        };
         let mut st = IntegState {
-            flags: if case % 7 == 0 { 0 } else { 0x2000 },
+            flags,
             f58: (next(&mut s) % 400) as i32,
             f68: fz(&mut s) * 0.4,
             f6c: -(fz(&mut s).abs() * 0.4 + 0.1),
@@ -710,66 +803,66 @@ fn resolve_fall_land_difftest() {
         if let Some(&d) = DROPS.get((case as usize).wrapping_sub(200)) {
             drop_h = d;
         }
+        // A floor just under the mover, or one the drop does not reach.
+        let below = if case % 3 == 0 { 50.0 } else { 0.05 };
         let hits = vec![HitRecord {
             normal: [0.0, 0.0, 1.0],
             d: fz(&mut s),
-            basis: htri([st.pos[0], st.pos[1], st.pos[2] - 0.05]),
+            basis: htri([st.pos[0], st.pos[1], st.pos[2] - below]),
         }];
         let rows = vec![[fz(&mut s) + 5.0, fz(&mut s) - 5.0], [0.0, 0.0]];
-        let dir = [normalize([st.f68, st.f6c, 0.0])[0], st.f6c];
-        let saved = [st.pos[0], st.pos[1]];
 
-        plant_this(&mut emu, v.master, &st, 0.9);
-        plant_this(&mut emu, v.sweep, &st, 0.9);
-        plant_world(&mut emu, &v, &hits, &rows);
-        emu.write_u32(v.dirvec, dir[0].to_bits());
-        emu.write_u32(v.dirvec + 4, dir[1].to_bits());
-        emu.write_u32(v.saved, saved[0].to_bits());
-        emu.write_u32(v.saved + 4, saved[1].to_bits());
-        emu.run(fpz, fpz + 16);
-        let oeax = emu.call(
-            0x635f80,
-            v.master as u32,
-            0,
-            &[v.dirvec as u32, v.saved as u32, drop_h.to_bits()],
-        );
-        let o_out = read_outs(&emu, v.master);
-
-        let mut rst = st;
-        let seam = IntegSeam { not_falling_ret: 0 };
-        let n_hits = hits.len() as u32;
-        let reax = resolve_fall_land(
-            &mut rst,
-            &dir,
-            &saved,
-            drop_h,
-            true,
-            &seam,
-            |pos, d, rem| do_sweep(&mut emu, &v, pos, d, rem, n_hits, &hits, &rows),
-        );
-
-        assert_eq!(
-            oeax, reax,
-            "fall_land case {case}: eax (bin={oeax} ours={reax})"
-        );
-        diff_state(&o_out, &rst, &format!("fall_land case {case}"));
+        let ctx = format!("fall_land case {case}");
+        let (reax, stop) = run_fall_land(&mut emu, &v, &st, drop_h, &hits, &rows, &ctx);
         if reax == 1 {
             accept += 1;
         } else {
             reject += 1;
         }
-        if st.flags & 0x2000 == 0 {
-            flag_exit += 1;
-        }
+        stops += u32::from(stop);
+        dropped += u32::from(emu.read_f32(v.master + 0x18) < st.pos[2]);
         checked += 1;
     }
+
+    // Every sweep fails, so the first step takes the lost-time path, which `0x635f10` undoes.
+    let mut emu = Emu::new(&wow);
+    stubs(&mut emu, 0);
+    let v = setup(&mut emu, [-0.05, -0.05, -0.05], [0.05, 0.05, 0.05]);
+    let mut lost = 0u32;
+    for case in 0..20u32 {
+        let mut st = IntegState {
+            flags: if case % 2 == 0 { 0 } else { 0x2000 },
+            f58: (next(&mut s) % 400) as i32,
+            f68: fz(&mut s) * 0.4,
+            f6c: -(fz(&mut s).abs() * 0.4 + 0.1),
+            f78: (next(&mut s) % 300) as i32,
+            radius: (fz(&mut s).abs() * 0.4) + 0.3,
+            fa0: -(fz(&mut s).abs() * 8.0),
+            vmax_land,
+            vmax_swim,
+            ..Default::default()
+        };
+        st.pos = [fz(&mut s) * 5.0, fz(&mut s) * 5.0, fz(&mut s) * 5.0];
+        st.f7c = st.pos[2] + fz(&mut s).abs() * 2.0;
+        let drop_h = fz(&mut s).abs() * 0.8 + 0.05;
+        let hits = vec![HitRecord {
+            normal: [0.0, 0.0, 1.0],
+            d: 0.1,
+            basis: htri([st.pos[0], st.pos[1], st.pos[2] - 1.0]),
+        }];
+        let rows = vec![[1.0, 2.0], [0.0, 0.0]];
+        let ctx = format!("fall_land lost case {case}");
+        run_fall_land(&mut emu, &v, &st, drop_h, &hits, &rows, &ctx);
+        lost += u32::from(emu.calls().iter().any(|c| c.addr == 0x615ae0));
+        checked += 1;
+    }
+
     eprintln!(
         "resolve_fall_land: {checked} cases bit-exact vs WoW.exe (accept={accept} reject={reject} \
-         flag_exit={flag_exit})"
+         stopped={stops} dropped={dropped} lost-time={lost})"
     );
     assert!(accept > 0 && reject > 0, "fall_land verdict not both-sided");
-    assert!(
-        flag_exit > 0,
-        "the FALLING-clear 0-chunk exit was not covered"
-    );
+    assert!(stops > 0, "no lookahead ended through StopFalling");
+    assert!(dropped > 0, "no lookahead fell");
+    assert!(lost > 0, "the lost-time path was not reached");
 }

@@ -13,9 +13,7 @@
 
 use benilla_re_collision::resolve_clip::{earliest_contact, HitRecord, TraceWorld};
 use benilla_re_collision::resolve_entry::{resolve_entry, Boundary, EntrySeam, EntryState};
-use benilla_re_collision::resolve_integrator::{
-    resolve_fall_land, IntegSeam, IntegState, SubstepSweep,
-};
+use benilla_re_collision::resolve_integrator::{resolve_fall_land, IntegState, SubstepSweep};
 use benilla_re_collision::resolve_modes::TransportSweep;
 use benilla_re_collision::resolve_multipass::SweepRes;
 use benilla_re_collision::resolve_state::MaskSelectInput;
@@ -561,8 +559,7 @@ fn run_rust(fx: &Case, trace_hit: bool, ftab: &[u8; 0x20]) -> (Outs, EntrySeam) 
             radius,
             ..Default::default()
         };
-        let iseam = IntegSeam::default();
-        resolve_fall_land(&mut fst, d, saved, drop, fx.obj_pred, &iseam, &substep)
+        resolve_fall_land(&mut fst, d, saved, drop, fx.obj_pred, &substep)
     };
     let fall_sweep = |p: &[f32; 3], d: &[f32; 3], l: f32| -> SubstepSweep { substep(p, d, l) };
     let transport_sweep =

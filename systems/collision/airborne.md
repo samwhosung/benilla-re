@@ -297,11 +297,12 @@ or 0x20000000. With 0x2000 set and `+0xa0` ≠ 0 (NaN included) it sets 0x4000 w
 Addresses: `0x633220`, `0x633231`, `0x633240`, `0x633243`, `0x63325e`, `0x633266`, `0x633271`, `0x633280`
 Confidence: verified
 Proof: one
-Test: `collision::resolve_state_difftest`
+Test: `collision::resolve_state_difftest`, `collision::fall_integrator_difftest`
 
-`0x633231` is `or dword [ecx+0x40],0x4000`, after the stores of 0 and of `+0x18`. `0x633243`
-is `test edx,0x20004000; jne` to the return. `0x63325e`, `test ah,0x44; jnp`, sends `+0xa0` = 0
-to the timer test. `0x633266` subtracts 1/9 (0x3de38e39); `0x633271`, `fcomp [ecx+0x18]; test
-ah,5; jnp`, returns only for `+0x7c` − 1/9 < `+0x18`. `0x633280` is `cmp dword [ecx+0x78],0x1f4;
-jb`, unsigned. `0x635600` calls `0x633220` on a head strike and, with report set, `0x633240` while 0x2000 holds;
+`0x633231` is `or dword [ecx+0x40],0x4000`, after the stores of 0 and of `+0x18`. `0x633243` is
+`test edx,0x20004000; jne` to the return. `0x63325e`, `test ah,0x44; jnp`, sends `+0xa0` = 0 to the
+timer test. `0x633266` subtracts 1/9 (0x3de38e39); `0x633271`, `fcomp [ecx+0x18]; test ah,5; jnp`,
+returns only for `+0x7c` − 1/9 < `+0x18`. `0x633280` is `cmp dword [ecx+0x78],0x1f4; jb`, unsigned.
+`0x635600` calls `0x633220` on a head strike (`0x635790`, run whole by
+`collision::fall_integrator_difftest`) and, with report set, `0x633240` while 0x2000 holds;
 `0x635b00` calls `0x633240` after a fall step taken without sweeping, when the list is empty.

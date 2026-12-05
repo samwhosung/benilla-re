@@ -246,15 +246,15 @@ step 4 when f is within 2^-20 of s. `0x636516` (`test ah,0x41; jne 0x6365c0`) re
 
 ## Fall-away lookahead
 
-`0x635f80(dir, start, h)` returns 1 when a free fall from the current state would carry the mover
-at least r = `+0xb0` horizontally from `start`, in a direction whose dot with `dir` exceeds cos 10°.
-It simulates `T = round(1000·√(((h + 0.1) + (h + 0.1))·(1/19.291105)))` ms, half away from zero:
-it saves 56 bytes of state (`0x635ea0`), starts a fall (`0x7c61f0(0)`), takes `D = 0x7c6140(T)`,
-calls `0x635600(0, T − done, (+0x68, +0x6c, −D), 0)` while flag 0x2000 holds and `done < T`, and
-restores the state (`0x635f10`). The position, `+0x7c` and `+0xa0` stay as the fall left them,
-and skipped time can still be reported.
+`0x635f80(dir, start, h)` returns 1 when a free fall from here carries the mover at least r =
+`+0xb0` horizontally from `start`, in a direction whose dot with `dir` exceeds cos 10°. With
+`T = round(1000·√(((h + 0.1) + (h + 0.1))·(1/19.291105)))` ms, half away from zero, it saves 56
+bytes of state (`0x635ea0`), starts a fall at speed 0 (`0x7c61f0(0)`), takes `D = 0x7c6140(T)`,
+that fall's drop in T, and calls `0x635600(0, T − done, (+0x68, +0x6c, −D), 0)` while flag 0x2000
+holds and `done < T`. It restores the state (`0x635f10`); the position, `+0x7c` and `+0xa0` stay
+as the fall left them, and skipped time can still be reported.
 
-Addresses: `0x635f80`, `0x6359e7`, `0x635a44`, `0x615ae0`, `0x635faf`, `0x635fbf`, `0x635fee`, `0x636049`, `0x63605a`, `0x6360a3`, `0x6360d4`, `0x635ea0`, `0x635f10`
+Addresses: `0x635f80`, `0x6359e7`, `0x635a44`, `0x615ae0`, `0x635faf`, `0x635fbf`, `0x635fee`, `0x635ff7`, `0x635fff`, `0x636004`, `0x636014`, `0x636016`, `0x636049`, `0x63605a`, `0x6360a3`, `0x6360d4`, `0x635ea0`, `0x635f10`, `0x7c61f0`, `0x7c6140`, `0x7c5cd0`
 Confidence: verified
 Proof: one
 Test: `collision::resolve_fall_land_difftest`, `collision::state_copies_difftest`
@@ -262,12 +262,15 @@ Test: `collision::resolve_fall_land_difftest`, `collision::state_copies_difftest
 `0x635faf`: `fcom 0.0; test ah,0x41; jne` subtracts 0.5 at or below 0 and for NaN, else adds it;
 `__ftol` truncates at `0x635fbf`. The constants are 0.1 (`0x3dcccccd`), 1/g (`0x3d54536a`) and
 1000.0 (`0x447a0000`). `0x635ea0` copies `+0x44` to `+0x58`, `+0x78`, `+0x5c` to `+0x6c`, `+0x40`
-and `+0x84` into a 56-byte record; `0x635f10` copies them back. The distance is `√(dy·float(dy) +
-dx_f²)` with `dx_f = float(x − start.x)`; `0x6360a3` (`test ah,5; jp`) returns 0 below r. The
-unit offset `(dx_f, float(dy))/dist` dotted with `dir` (`dir.y·u.y + u.x·dir.x`) is compared at
-`0x6360d4` with cos 10° (`test ah,0x41; jne` returns 0 at or below, NaN included). `ret 0xc`.
-The report argument 0 gates only `0x635600`'s report at `0x635a44`; its lost-time path calls
-`0x615ae0` at `0x6359e7` before that gate.
+and `+0x84` into a 56-byte record; `0x635f10` copies them back. `0x635ff7` starts the fall and
+`0x635fff` passes T, so D reads the speed 0 and `+0x7c` = z just stored: `0x7c5f00(T)` plus
+z − z. `0x636004` reads `+0x68` and `+0x6c` after the start, whose `0x7c5cd0(0)` rebuilds them
+when 0x2000 was clear; `0x636014 fchs` negates D on the stack and `0x636016` stores −D once. The
+distance is `√(dy·float(dy) + dx_f²)` with `dx_f = float(x − start.x)`; `0x6360a3` (`test ah,5;
+jp`) returns 0 below r. The unit offset `(dx_f, float(dy))/dist` dotted with `dir` (`dir.y·u.y +
+u.x·dir.x`) is compared at `0x6360d4` with cos 10° (`test ah,0x41; jne` returns 0 at or below,
+NaN included). `ret 0xc`. The report argument 0 gates only `0x635600`'s report at `0x635a44`; its
+lost-time path calls `0x615ae0` at `0x6359e7` before that gate.
 
 ## Bevel contact direction
 
