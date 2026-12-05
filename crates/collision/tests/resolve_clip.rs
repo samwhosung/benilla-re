@@ -1413,10 +1413,13 @@ fn earliest_contact_difftest() {
         0x7f80_0000,
         0x7fc0_0000,
     ];
+    // Walls past the length but within 1/36 of the start, which only a face's cap or the bevels'
+    // length floored to 1/36 would reach.
+    const WALLS: u32 = 40;
     let mut s = 0xea51_e001u32;
     let mut checked = 0u32;
     let mut under_floor = 0u32;
-    for case in 0..200u32 + LENS.len() as u32 {
+    for case in 0..200u32 + LENS.len() as u32 + WALLS {
         let pos = [fz(&mut s), fz(&mut s), fz(&mut s)];
         let radius = fz(&mut s).abs() + 0.3;
         let height = fz(&mut s).abs() + 0.6;
@@ -1436,6 +1439,22 @@ fn earliest_contact_difftest() {
             f32::from_bits(0x3580_0000) * 29_127.11f32.powf(u)
         } else {
             fz(&mut s).abs() + 0.05
+        };
+        let wall = case >= 200 + LENS.len() as u32;
+        let (pos, radius, height, flags, dir, dist) = if wall {
+            // Sliding along +x, from 1/720 to 1/72.
+            let u = (next(&mut s) >> 8) as f32 / (1 << 24) as f32;
+            let len = f32::from_bits(0x3ab6_0b61) * 10.0f32.powf(u);
+            (
+                [pos[0] * 0.5, pos[1] * 0.5, pos[2] * 0.5],
+                0.4,
+                2.0,
+                0,
+                [1.0, 0.0, 0.0],
+                len,
+            )
+        } else {
+            (pos, radius, height, flags, dir, dist)
         };
         if dist.abs() >= f32::from_bits(0x3580_0000) && dist < f32::from_bits(0x3ce3_8e39) {
             under_floor += 1;
@@ -1485,6 +1504,31 @@ fn earliest_contact_difftest() {
                 }
             })
             .collect();
+        let (n_hits, hits) = if wall {
+            // A wall facing back at x + r + δ, δ within 1/720 past the length or up to 1/36: the
+            // +x box face and its bevel reach it at δ.
+            let k = case - 200 - LENS.len() as u32;
+            let u = (next(&mut s) >> 8) as f32 / (1 << 24) as f32;
+            let third = f32::from_bits(0x3ce3_8e39);
+            let delta = if k.is_multiple_of(2) {
+                dist + u * f32::from_bits(0x3ab6_0b61)
+            } else {
+                dist + u * (third - dist)
+            };
+            let x = pos[0] + radius + delta;
+            let wall = HitRecord {
+                normal: [-1.0, 0.0, 0.0],
+                d: x,
+                basis: [
+                    [x, pos[1] - 6.0, pos[2] - 6.0],
+                    [x, pos[1] + 6.0, pos[2] - 6.0],
+                    [x, pos[1], pos[2] + 12.0],
+                ],
+            };
+            (1, vec![wall])
+        } else {
+            (n_hits, hits)
+        };
         for (k, c) in pos.iter().enumerate() {
             emu.write_u32(this_va + 0x10 + (k as u64) * 4, c.to_bits());
         }
@@ -1586,6 +1630,18 @@ fn earliest_contact_difftest() {
                 bt.to_bits(),
                 out_t.to_bits()
             );
+            let bc = emu.read_u32(cnt_va);
+            assert_eq!(bc, count, "case {case}: ec count");
+            for (i, pl) in manifold.iter().enumerate().take(count as usize) {
+                let va = mani_va + (i as u64) * 0x10;
+                let b = [rv3(&emu, va), [emu.read_f32(va + 0xc); 3]];
+                let o = [pl.n, [pl.d; 3]];
+                assert_eq!(
+                    b.map(|v| v.map(f32::to_bits)),
+                    o.map(|v| v.map(f32::to_bits)),
+                    "case {case}: ec manifold[{i}]"
+                );
+            }
         }
         checked += 1;
     }
