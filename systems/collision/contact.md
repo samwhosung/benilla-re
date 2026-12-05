@@ -274,7 +274,7 @@ test ah,1; jne` stores on C0, below or unordered.
 reaches first. A record is skipped unless n·dir ≤ −1·10⁻⁵ (0xb727c5ac, `0x80c5c4`) or NaN: only a
 facet facing against the motion counts. Its three vertices, tagged −1, are clipped by the n prism
 planes; what is left goes to `0x632830` with the distance FLT_MAX (0x7f7fffff). A distance at or
-below *best, never NaN, is stored in *best with the record's index in *hit. Returns 1 when any
+below *best is stored in *best with the record's index in *hit; a NaN *best takes none. Returns 1 when any
 record was stored. Two more dwords, the owner's GUID, are passed and never read.
 
 Addresses: `0x632700`, `0x632830`, `0x631870`, `0x80c5c4`, `0x632753`, `0x63276d`, `0x6327ae`, `0x6327cc`, `0x6327e2`, `0x63234d`, `0x632e37`
@@ -286,9 +286,8 @@ Test: `collision::per_face_toi_difftest`
 stack dwords are not read. `0x632753` to `0x63276b` form (n.z·dir.z + n.y·dir.y) + n.x·dir.x, and
 `0x63276d fcomp [0x80c5c4]; test ah,0x41; je` skips only above the bound. `0x6327ae` clips with
 `0x631870`; `0x6327cc` stores 0x7f7fffff. `0x6327e2 fcomp [best]; test ah,0x41; jp` skips above or
-unordered and takes equal. *best enters as the caller's cap, the sweep length, for each face. The
-callers are `0x63234d` in `0x632280`, with three prism planes, and `0x632e37` in `0x632ba0`, with
-four.
+unordered and takes equal. The callers are `0x63234d` in `0x632280`, with three prism planes, and
+`0x632e37` in `0x632ba0`, with four.
 
 ## Bevel contacts and the band
 
@@ -339,7 +338,7 @@ NaN len sweeps 1/36, finds nothing and returns a NaN dist.
 | 8 | box faces 0 to 4 with s·n > 0 or NaN: prism `0x632f80`, `0x632700` with cap len, the band rule |
 | 9 | dist = best, or 0 when best < 1/720; return 1 |
 
-Addresses: `0x632ba0`, `0x632a30`, `0x631be0`, `0x631e70`, `0x632280`, `0x632f80`, `0x632700`, `0xc4e564`, `0x632bb3`, `0x632c64`, `0x632c6f`, `0x632c7a`, `0x632cba`, `0x632d07`, `0x632d29`, `0x632d74`, `0x632ddd`, `0x632f3d`
+Addresses: `0x632ba0`, `0x632a30`, `0x631be0`, `0x631e70`, `0x632280`, `0x632f80`, `0x632700`, `0xc4e564`, `0x632bb3`, `0x632bc9`, `0x632c64`, `0x632c6f`, `0x632c7a`, `0x632cba`, `0x632d07`, `0x632d29`, `0x632d60`, `0x632d74`, `0x632ddd`, `0x632e10`, `0x632f3d`
 Confidence: verified
 Proof: one
 Test: `collision::earliest_contact_difftest`
@@ -348,7 +347,8 @@ Test: `collision::earliest_contact_difftest`
 NaN. `0x632c64 cmp ebx,0xc4e564` gates `0x632c6f fmul [0.75]` (0x3f400000) under 0x200000;
 `0x632c7a test ah,0x20` and `test eax,0x40000000` gate the drop, called with D = 1.0. `0x632cba
 fcomp [1/36]` (0x3ce38e39), `test ah,0x41; jne`, takes 1/36 for len below, equal or NaN; s keeps
-the factor on the stack for its three products, each stored as a float. `0x632d07` builds the
+the factor on the stack for its three products, each stored as a float. Unfloored len is best
+(`0x632bc9`), the bevels' len (`0x632d60`) and each cap (`0x632e10`). `0x632d07` builds the
 volume, `0x632d29` gathers, `0x632d74` runs the bevels. The box loop's leading test `0x632ddd`
 matches the bevels'. `0x632f3d` compares best with 1/720, `test ah,5; jp`, storing 0.0 only below.
 That 0x200000, 0x2000 and 0x40000000 are swimming, falling and hover is inferred from their other

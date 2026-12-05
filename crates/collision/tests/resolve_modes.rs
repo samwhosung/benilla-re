@@ -3,9 +3,11 @@
 //! with the callees whose effects lie outside the mover stubbed: `IsUnitPlayerDriven` (`0x5fa550`),
 //! `CMovement::SetTransportFromSupport` (`0x6173b0`) and `CMovement::UpdateAnchors` (`0x7c5cd0`),
 //! and for `0x635b00` also `CMovement::SkipTime` (`0x615ae0`), `CMovement::ReportOpcode2ca`
-//! (`0x61a800`), `CMovement::ApplyLatchedDirections` (`0x61ab20`), `CMovement::RestartFallAtRest`
-//! (`0x633220`) and `CMovement::StopFalling` (`0x7c6290`). The sweeps run in the exe, and the
-//! reimplementation is given their results.
+//! (`0x61a800`), `CMovement::ApplyLatchedDirections` (`0x61ab20`) and
+//! `CMovement::UpdateCurrentSpeed` (`0x7c5c20`). `CMovement::RestartFallAtRest` (`0x633220`) and
+//! `CMovement::StopFalling` (`0x7c6290`) run in the exe, and a call of `0x7c5c20` is the record of a
+//! `StopFalling` that ended the fall. The sweeps run in the exe, and the reimplementation is given
+//! their results.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -318,7 +320,9 @@ fn diff_state(a: &IntegState, b: &IntegState, ctx: &str) {
     assert_eq!(a.f68.to_bits(), b.f68.to_bits(), "{ctx}: f68");
     assert_eq!(a.f6c.to_bits(), b.f6c.to_bits(), "{ctx}: f6c");
     assert_eq!(a.f78, b.f78, "{ctx}: f78");
+    assert_eq!(a.f7c.to_bits(), b.f7c.to_bits(), "{ctx}: f7c");
     assert_eq!(a.f84.to_bits(), b.f84.to_bits(), "{ctx}: f84");
+    assert_eq!(a.fa0.to_bits(), b.fa0.to_bits(), "{ctx}: fa0");
 }
 
 /// Installs the stubs `0x635b00` needs.
@@ -326,12 +330,11 @@ fn fall_stubs(emu: &mut Emu) {
     emu.stub(0x5fa550, 1, 0);
     emu.stub(0x6721b0, 1, 2);
     emu.stub(0x615ae0, 0, 1);
-    emu.stub(0x7c6290, 0, 0);
-    emu.stub(0x633220, 0, 0);
     emu.stub(0x61a800, 0, 1);
     emu.stub(0x6173b0, 1, 2);
     emu.stub(0x61ab20, 1, 0);
     emu.stub(0x7c5cd0, 0, 1);
+    emu.stub(0x7c5c20, 0, 1);
 }
 
 /// Runs `0x635b00` and the reimplementation on one case and compares them.
@@ -360,6 +363,7 @@ fn run_fall(
     plant_world(emu, v, hits, rows);
     emu.write_u32(v.hcell, fall_dist.to_bits());
     wv3(emu, v.dirvec, &dir);
+    emu.clear_calls();
     let oeax = emu.call(
         0x635b00,
         v.master as u32,
@@ -368,10 +372,14 @@ fn run_fall(
     );
     let o_out = read_outs(emu, v.master);
     let o_support: [f32; 3] = rv3(emu, v.master + 0x24);
+    let o_stop = emu.calls().iter().any(|c| c.addr == 0x7c5c20);
 
     let mut st = *init;
     let mut support = SUPPORT_SENT;
-    let seam = IntegSeam { not_falling_ret: 1 };
+    let mut seam = IntegSeam {
+        not_falling_ret: 1,
+        ..Default::default()
+    };
     let guid_zero = guid == 0;
     let feas_pred = true;
     let reax = fall_mode_resolve(
@@ -387,12 +395,13 @@ fn run_fall(
         &dir,
         fall_dist,
         true,
-        &seam,
+        &mut seam,
         |pos, d, rem| fall_substep(emu, v, pos, d, rem, n_hits, hits, rows),
     );
 
     assert_eq!(oeax, reax, "{ctx}: eax (bin={oeax} ours={reax})");
     diff_state(&o_out, &st, ctx);
+    assert_eq!(o_stop, seam.stop_falling, "{ctx}: StopFalling(0x7c6290)");
     for k in 0..3 {
         assert_eq!(
             o_support[k].to_bits(),

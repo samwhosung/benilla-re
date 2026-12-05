@@ -6,8 +6,8 @@
 
 use benilla_re_collision::gravity_fall::{
     fall_complete, fall_displacement, fall_displacement_ms, fall_displacement_ms_plus_base,
-    fall_displacement_ms_transport, fall_distance_quick, fallvel_scale, gravity_integrate,
-    gravity_over_falltime, Cm,
+    fall_displacement_ms_transport, fall_distance_quick, fall_drop, fallvel_scale,
+    gravity_integrate, gravity_over_falltime, Cm,
 };
 use benilla_re_difftest::{Emu, Trajectory, Wow};
 
@@ -191,9 +191,16 @@ fn gravity_fall_difftest() {
             &format!("case {case}: 0x7c6110 fall_displacement_ms_transport"),
         );
 
+        let b = emu.call_f64(0x7c6140, ecx, 0, &[ms_arg]);
+        assert64(
+            b,
+            fall_drop(&cm, ms_arg),
+            &format!("case {case}: 0x7c6140 fall_drop"),
+        );
+
         checked += 1;
     }
-    eprintln!("gravity_fall: {checked} rounds bit-exact, nine functions per round");
+    eprintln!("gravity_fall: {checked} rounds bit-exact, ten functions per round");
 }
 
 /// `0x7c5d20` over long runs from rest, from below and above the terminal speed, and with one step
